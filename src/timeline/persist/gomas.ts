@@ -20,7 +20,7 @@ export function GomasPersistor(host: string, name: string) {
     saveData: async (value: ProjectData) => {
       const url = new URL(`/api/shows/${encodeURIComponent(name)}/data`, host);
 
-      await fetch(url, {
+      const response = await fetch(url, {
         method: 'PUT',
         headers: {
           Accept: 'application/json',
@@ -29,7 +29,11 @@ export function GomasPersistor(host: string, name: string) {
         body: JSON.stringify(value),
       });
 
-      // TODO: check if success?
+      if (!response.ok) {
+        const status = `${response.status} ${response.statusText}`.trim();
+        const detail = await response.text().catch((error: unknown) => String(error));
+        throw new Error(`Show save failed with HTTP ${status}${detail ? `\n${detail}` : ''}`);
+      }
     },
 
     loadAudio: async (): Promise<Blob | undefined> => {

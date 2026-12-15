@@ -350,6 +350,7 @@ class Timeline {
     // window.addEventListener("resize", this.resizeCanvas);
     window.addEventListener('mousemove', this.handleMouseMove);
     window.addEventListener('keydown', this.handleKeyDown);
+    window.addEventListener('keyup', this.handleGrabModifier);
 
     this.canvas.addEventListener('mousedown', this.handleMouseDown);
     window.addEventListener('mouseup', this.handleMouseUp);
@@ -398,6 +399,7 @@ class Timeline {
 
     window.removeEventListener('mousemove', this.handleMouseMove);
     window.removeEventListener('keydown', this.handleKeyDown);
+    window.removeEventListener('keyup', this.handleGrabModifier);
 
     this._destroyed = true;
   };
@@ -788,6 +790,8 @@ class Timeline {
 
     // Draw keyframes
     performance.mark('keyframes-start');
+    const scrubberTime = this.currentTime;
+    const grabOffset = this.getGrabOffset(scrubberTime);
     if (this.data) {
       const cutoffTimeLeft = this.absolutePxToTime(0 - layout.keyframeSize / 2);
       const cutoffTimeRight = this.absolutePxToTime(this.canvasWidth + layout.keyframeSize / 2);
@@ -840,7 +844,7 @@ class Timeline {
 
         for (let i = startIndex; i < track.keyframes.length; i++) {
           const kf = track.keyframes[i];
-          let t = kf.ts + (kf.selected && !row.locked ? this.grabOffset : 0);
+          let t = kf.ts + (kf.selected && !row.locked ? grabOffset : 0);
           if (kf.selected && !row.locked && this.scaling) t = this.renderScaled(t);
 
           if (t > cutoffTimeRight) {
@@ -905,7 +909,6 @@ class Timeline {
     ctx.scale(this.dpiScale, this.dpiScale);
 
     //// Marker
-    const scrubberTime = this.audio.currentTime || 0;
     const scrubberPos = (scrubberTime - this.position) * this.pxPerSecond;
 
     ctx.fillStyle = theme.scrubber;
@@ -1080,28 +1083,41 @@ DPI scale: ${this.dpiScale}`;
 
   private grabbing = false;
   private grabStart: number | undefined;
-  private grabOffset = 0; // Offset in time
+  private freeGrabOffset = 0;
+  private grabSnapping = false;
 
   private startGrab = () => {
     this.grabbing = true;
   };
 
-  private updateGrab = (p: Point) => {
-    if (!this.grabStart) {
-      this.grabStart = this.absolutePxToTime(p.x);
-    }
+  private updateGrab = (x: number, snapping: boolean) => {
+    const time = this.absolutePxToTime(x);
+    this.grabStart ??= time;
+    this.freeGrabOffset = time - this.grabStart;
+    this.grabSnapping = snapping;
+  };
 
-    this.grabOffset = this.absolutePxToTime(p.x) - this.grabStart;
+  private handleGrabModifier = (e: KeyboardEvent) => {
+    if (!this.grabbing || e.key !== 'Control') return;
+    this.grabSnapping = e.ctrlKey;
+    this.requestDraw();
+  };
+
+  private getGrabOffset = (cursorTime: number) => {
+    return this.grabSnapping
+      ? this.data.snapGrabOffset(this.freeGrabOffset, cursorTime)
+      : this.freeGrabOffset;
   };
 
   private cancelGrab = () => {
     this.grabbing = false;
     this.grabStart = undefined;
-    this.grabOffset = 0;
+    this.freeGrabOffset = 0;
+    this.grabSnapping = false;
   };
 
   private finalizeGrab = () => {
-    this.data.moveSelected(this.grabOffset);
+    this.data.moveSelected(this.getGrabOffset(this.currentTime));
     this.cancelGrab();
   };
 
@@ -1167,6 +1183,7 @@ DPI scale: ${this.dpiScale}`;
       const time = this.absolutePxToTime(x);
       if (this.grabbing) {
         // Place grabbed keyframes
+        this.updateGrab(x, e.ctrlKey);
         this.finalizeGrab();
       } else if (this.scaling) {
         this.finalizeScale();
@@ -1289,7 +1306,7 @@ DPI scale: ${this.dpiScale}`;
     }
 
     if (this.grabbing) {
-      this.updateGrab({ x, y });
+      this.updateGrab(x, e.ctrlKey);
     }
 
     if (this.scaling) {
@@ -1371,6 +1388,7 @@ DPI scale: ${this.dpiScale}`;
     // Ignore if the event is being fired because the key is held
     if (e.repeat) return false;
 
+    this.handleGrabModifier(e);
     const normalizedKey = e.key.toLowerCase();
 
     let combo = '';
@@ -1493,7 +1511,7 @@ DPI scale: ${this.dpiScale}`;
 
   getPrompt = (): string => {
     if (this.grabbing) {
-      return `Moving keyframes; (Right-click or Esc to cancel)`;
+      return 'Moving keyframes · Hold Ctrl to snap to cursor · Right-click or Esc to cancel';
     }
 
     if (this.scaling) {

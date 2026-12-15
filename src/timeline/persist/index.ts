@@ -19,6 +19,10 @@ export interface Persistor {
   saveAudio: (value: Blob) => Promise<void>;
 }
 
+export type SaveStatus =
+  | { state: 'unsaved' | 'saving' | 'saved' }
+  | { state: 'error'; error: unknown };
+
 /**
  * In-memory representation of a project backed by some kind of persistence.
  *
@@ -32,33 +36,44 @@ export class OpenedProject {
   private _audio: Blob;
 
   private persistor: Persistor;
+  private autosaveData: DebouncedFunc<(value: ProjectData, revision: number) => void>;
+  private saveQueue = Promise.resolve();
+  private saveRevision = 0;
+  private savingData = false;
 
-  /**
-   * Debounced wrapper around the backing persistor's saveData
-   */
-  private autosaveData: DebouncedFunc<Persistor['saveData']>;
-
-  constructor(name: string, data: unknown, audio: Blob, persistor: Persistor) {
+  constructor(
+    name: string,
+    data: unknown,
+    audio: Blob,
+    persistor: Persistor,
+    private onSaveStatus?: (status: SaveStatus) => void,
+  ) {
     this._name = name;
     this._data = parseProjectData(data);
     this._audio = audio;
 
     this.persistor = persistor;
 
-    this.autosaveData = debounce(persistor.saveData, 1000, { leading: false, trailing: true });
+    this.autosaveData = debounce((value, revision) => {
+      // Each write replaces the whole show, so wait for earlier writes to finish.
+      this.saveQueue = this.saveQueue.then(() => this.writeData(value, revision));
+    }, 1000);
   }
 
   /**
    * Reads the project into memory from the provided
    * Persistor and creates a new OpenedProject for it
    */
-  static async open(p: Persistor): Promise<OpenedProject> {
+  static async open(
+    p: Persistor,
+    onSaveStatus?: (status: SaveStatus) => void,
+  ): Promise<OpenedProject> {
     const [name, data, audio] = await Promise.all([p.loadName(), p.loadData(), p.loadAudio()]);
 
     if (!data) throw new Error('missing data');
     if (!audio) throw new Error('missing audio');
 
-    return new OpenedProject(name, data, audio, p);
+    return new OpenedProject(name, data, audio, p, onSaveStatus);
   }
 
   get name() {
@@ -84,8 +99,27 @@ export class OpenedProject {
 
   saveData(value: ProjectData) {
     this._data = value;
+    if (!this.autosave) return;
 
-    if (this.autosave) this.autosaveData(value);
+    this.autosaveData(value, ++this.saveRevision);
+    if (!this.savingData) this.onSaveStatus?.({ state: 'unsaved' });
+  }
+
+  private async writeData(value: ProjectData, revision: number) {
+    if (revision !== this.saveRevision) return;
+
+    this.savingData = true;
+    this.onSaveStatus?.({ state: 'saving' });
+    let status: SaveStatus;
+    try {
+      await this.persistor.saveData(value);
+      status = { state: revision === this.saveRevision ? 'saved' : 'unsaved' };
+    } catch (error) {
+      console.error('Autosave failed:', error);
+      status = { state: 'error', error };
+    }
+    this.savingData = false;
+    this.onSaveStatus?.(status);
   }
 
   saveAudio(value: Blob) {

@@ -17,8 +17,14 @@ import Toolbar from './Toolbar';
 import { RemapChannelsForm } from './RemapChannelsForm';
 import LayoutMenu from './LayoutMenu';
 
+const saveStatusLabels = { unsaved: '', saving: 'Saving...', saved: 'Saved' };
+
 function Editor() {
   const ctx = useTimeline();
+  const saveStatusText = () => {
+    const status = ctx.remoteSaveStatus();
+    return status.state === 'error' ? String(status.error) : saveStatusLabels[status.state];
+  };
 
   createEffect(() => {
     document.querySelector('title')!.innerHTML = `${ctx.projectName()} | Shimmer Editor`;
@@ -130,17 +136,33 @@ function Editor() {
         <SampleProjectButton class="ml-2" />
       </MenuBar>
       <div class="flex flex-col gap-3 p-3">
-        {/* Disabling because name editing is not hooked up to persistence properly */}
-        {/* <input
-          class="-mx-2 -my-1 rounded-md bg-transparent px-2 py-1 text-white transition-colors hover:bg-zinc-800 focus:bg-zinc-700 focus:outline-none"
-          placeholder="Untitled project"
-          value={ctx.projectName()}
-          onChange={(e) => ctx.setProjectName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-        /> */}
-        <p class="-mx-2 -my-1 rounded-md bg-transparent px-2 py-1 text-white transition-colors hover:bg-zinc-800 focus:bg-zinc-700 focus:outline-none">
-          {ctx.projectName()}
-        </p>
+        <div class="flex w-fit max-w-full flex-wrap items-center gap-2">
+          <p class="min-w-0 break-words text-white">{ctx.projectName()}</p>
+          {ctx.remoteHost() && (
+            <>
+              <a
+                class="flex min-w-0 items-center gap-1.5 rounded-full bg-zinc-800 px-2 py-0.5 text-xs text-zinc-300"
+                href={ctx.remoteHost()}
+                target="_blank"
+                rel="noopener"
+              >
+                <span aria-hidden="true" class="h-1.5 w-1.5 shrink-0 rounded-full bg-red-500" />
+                <span class="min-w-0 break-words">live at {ctx.remoteHost()}</span>
+              </a>
+              <span
+                role="status"
+                class="min-w-0 whitespace-pre-wrap break-words text-xs"
+                classList={{
+                  'sr-only': ctx.remoteSaveStatus().state === 'unsaved',
+                  'text-rose-300': ctx.remoteSaveStatus().state === 'error',
+                  'text-zinc-400': ctx.remoteSaveStatus().state !== 'error',
+                }}
+              >
+                {saveStatusText()}
+              </span>
+            </>
+          )}
+        </div>
         {ctx.loadError() && (
           <p role="alert" class="text-sm text-rose-300">
             {ctx.loadError()} Create a new show or open the sample to continue.

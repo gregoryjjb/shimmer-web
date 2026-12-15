@@ -336,6 +336,24 @@ describe('collapsed layout groups', () => {
     expect(data.data.tracks['Roof 1']).toEqual(track(1, true));
   });
 
+  test('grab snapping only considers selected keyframes that will move', () => {
+    const { data } = makeData({
+      'Roof 1': track(4, true),
+      Locked: { ...track(4), locked: true },
+      Unselected: track(4),
+      Later: track(7, true),
+      Earlier: track(1, true),
+    });
+    data.setGroupCollapsed('Roof', true);
+    data.data.tracks.Locked.keyframes[0].selected = true;
+
+    // At the midpoint prefer the earlier keyframe, independent of track order.
+    expect(data.snapGrabOffset(1, 5)).toBe(4);
+    expect(data.snapGrabOffset(0.9, 5)).toBe(-2);
+    data.selectAll(false);
+    expect(data.snapGrabOffset(1, 5)).toBe(1);
+  });
+
   test('hidden selections do not determine selected bounds or snapping', () => {
     const { data } = makeData({ 'Roof 1': track(100, true), Extra: track(5, true) });
     data.setGroupCollapsed('Roof', true);

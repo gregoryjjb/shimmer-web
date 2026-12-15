@@ -10,7 +10,7 @@ import {
 } from 'solid-js';
 import { createBeatAnalysis, essentiaBeatAnalyzer } from './beat-analysis';
 import { createStoredSignal } from './hooks/createStorageSignal';
-import { OpenedProject, Persistor } from './timeline/persist';
+import { OpenedProject, Persistor, SaveStatus } from './timeline/persist';
 import { LocalPersistor } from './timeline/persist/local';
 import Timeline from './timeline/timeline';
 import { DeepReadonly, Project, ProjectData } from './timeline/types';
@@ -86,6 +86,8 @@ const makeTimelineContext = () => {
   });
 
   const [projectName, setProjectName] = createSignal('');
+  const [remoteHost, setRemoteHost] = createSignal<string>();
+  const [remoteSaveStatus, setRemoteSaveStatus] = createSignal<SaveStatus>({ state: 'unsaved' });
 
   onMount(() => {
     const params = new URLSearchParams(window.location.hash.replace(/^#/, ''));
@@ -104,12 +106,17 @@ const makeTimelineContext = () => {
     }
 
     layout.ready
-      .then(() => OpenedProject.open(persistence))
+      .then(() =>
+        OpenedProject.open(persistence, (status) => {
+          if (remoteHost() && !timeline.destroyed) setRemoteSaveStatus(status);
+        }),
+      )
       .then(async (project) => {
         if (timeline.destroyed) return;
 
         await timeline.load(project);
         setProjectName(project.name);
+        if (persistence !== LocalPersistor) setRemoteHost(host ?? undefined);
       })
       .catch((error) => {
         if (
@@ -139,6 +146,8 @@ const makeTimelineContext = () => {
     );
 
     await timeline.load(openedProject);
+    setRemoteHost(undefined);
+    setRemoteSaveStatus({ state: 'unsaved' });
     await openedProject.persist();
     setLoadError('');
   };
@@ -161,6 +170,8 @@ const makeTimelineContext = () => {
     currentTime,
     prompt,
     projectName,
+    remoteHost,
+    remoteSaveStatus,
     setProjectName,
     loadProject,
   };

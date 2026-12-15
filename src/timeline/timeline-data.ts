@@ -327,6 +327,24 @@ class TimelineData {
     return found;
   };
 
+  /** Choose the smallest correction to the free drag that puts a selected keyframe on the cursor. */
+  snapGrabOffset = (offset: number, cursorTime: number) => {
+    let snapped = offset;
+    let closest = Infinity;
+    for (const { track } of this.editableTracks) {
+      for (const keyframe of track.keyframes) {
+        if (!keyframe.selected) continue;
+        const candidate = cursorTime - keyframe.ts;
+        const distance = Math.abs(candidate - offset);
+        if (distance < closest || (distance === closest && candidate > snapped)) {
+          snapped = candidate;
+          closest = distance;
+        }
+      }
+    }
+    return snapped;
+  };
+
   /**
    * @returns the timestamps of the first and last selected keyframes
    */
