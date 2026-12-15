@@ -202,6 +202,24 @@ describe('show editing with a separate house layout', () => {
 });
 
 describe('collapsed layout groups', () => {
+  function makeSplitRoofData(tracks: Tracks) {
+    const { data } = makeData(tracks);
+    const roofTrack = (n: number) => ({ type: 'track', id: `Roof ${n}` });
+    data.setLayout([
+      {
+        type: 'group',
+        id: 'Roof',
+        children: [
+          { type: 'group', id: 'Roof parkview', children: [1, 2, 8].map(roofTrack) },
+          { type: 'group', id: 'Roof hamilton', children: [9, 10].map(roofTrack) },
+        ],
+      },
+      { type: 'track', id: 'Fence 1' },
+      { type: 'track', id: 'Fence 2' },
+    ]);
+    return data;
+  }
+
   test('collapse preserves data, selection, redo history, and nested collapse state', () => {
     const { data, emitter, project } = makeData({
       'Roof 1': track(1, true),
@@ -288,7 +306,7 @@ describe('collapsed layout groups', () => {
   });
 
   test('shifts across collapsed groups and locked tracks without moving hidden selections', () => {
-    const { data } = makeData({
+    const data = makeSplitRoofData({
       'Roof 8': track(8, true),
       'Roof 9': track(9, true),
       'Fence 1': { ...track(10), locked: true },
@@ -303,7 +321,7 @@ describe('collapsed layout groups', () => {
   });
 
   test('flip uses visible unlocked order and ignores hidden selections', () => {
-    const { data } = makeData({
+    const data = makeSplitRoofData({
       'Roof 8': track(8, true),
       'Roof 9': track(9, true),
       'Fence 1': { ...track(10), locked: true },
@@ -317,7 +335,7 @@ describe('collapsed layout groups', () => {
   });
 
   test('group insertion and locking only affect visible descendants', () => {
-    const { data } = makeData({
+    const data = makeSplitRoofData({
       'Roof 1': track(1, true),
       'Roof 9': { ...track(9), locked: true },
     });

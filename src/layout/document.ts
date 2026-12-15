@@ -1,6 +1,7 @@
-import { HOUSE_LAYOUT, iterateLeaves, parseLayout } from '../timeline/layout';
+import { iterateLeaves, parseLayout } from '../timeline/layout';
 import { DeepReadonly, LayoutNode } from '../timeline/types';
 import { parseConfig, VisualizerConfig } from '../visualizer/types';
+import bundledLayout from './default.json';
 
 export type LayoutVisuals = {
   backgroundImage?: string;
@@ -13,10 +14,7 @@ export type LayoutDocument = {
   visuals: LayoutVisuals;
 };
 
-export const defaultLayout = (): LayoutDocument => ({
-  tree: structuredClone(HOUSE_LAYOUT),
-  visuals: { trackObjects: Object.create(null) },
-});
+export const defaultLayout = (): LayoutDocument => parseLayoutDocument(bundledLayout);
 
 export function parseLayoutDocument(input: unknown): LayoutDocument {
   const raw = typeof input === 'string' ? JSON.parse(input) : input;

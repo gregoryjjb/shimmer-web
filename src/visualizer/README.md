@@ -68,9 +68,11 @@ removes its objects. Add a track to the layout before assigning objects to it.
 Layout edits do not rename show tracks or enter the show's undo history.
 
 The complete document is stored in IndexedDB, database `shimmer-editor`, store
-`layouts`, key `current`. If no document is saved, the default layout is used.
-Failed saves preserve the active layout and keep the
-editor draft open for retry.
+`layouts`, key `current`. If no document is saved, the timeline and visualizer
+use the [bundled Parkview layout](../layout/default.json). To change the default,
+replace that file with a layout exported from the editor and rebuild the app.
+Saved layouts take precedence, including when opening the sample show.
+Failed saves preserve the active layout and keep the editor draft open for retry.
 
 Layout documents are separate from show exports. Collapsed groups and floating
 panel visibility, position, and width remain browser preferences in localStorage.

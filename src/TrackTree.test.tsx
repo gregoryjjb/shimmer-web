@@ -38,6 +38,10 @@ const firstRowY = () => {
 };
 const rowY = (id: string) =>
   firstRowY() + timeline.visibleRows.find((row) => row.id === id)!.startY;
+const lastRowY = () => {
+  const rows = timeline.visibleRows;
+  return firstRowY() + rows[rows.length - 1].startY;
+};
 const pointer = (
   target: EventTarget,
   type: string,
@@ -160,16 +164,16 @@ test('wheel scrolling can bring the last track to the top at any viewport height
   wheel({ deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE });
   expect(timeline.pan.y).toBe(600 - header);
   wheel({ deltaY: 5000 });
-  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY());
+  expect(lastRowY() - timeline.pan.y).toBe(firstRowY());
   timeline.resizeCanvas(1000, fullHeight + 50);
-  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY());
+  expect(lastRowY() - timeline.pan.y).toBe(firstRowY());
   wheel({ deltaY: -1, deltaMode: WheelEvent.DOM_DELTA_LINE });
-  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY() + channelHeight);
+  expect(lastRowY() - timeline.pan.y).toBe(firstRowY() + channelHeight);
   wheel({ deltaY: -5000 });
   expect(timeline.pan.y).toBe(0);
   wheel({ deltaY: 5000 });
   vi.advanceTimersByTime(16);
-  expect(rowY('Bush 4') - context.pan().y).toBe(firstRowY());
+  expect(lastRowY() - context.pan().y).toBe(firstRowY());
 });
 
 test('pinch zoom keeps the time under the pointer and the vertical scroll position', () => {
@@ -187,7 +191,7 @@ test('pinch zoom keeps the time under the pointer and the vertical scroll positi
   expect(seek()).toBeCloseTo(anchor);
 });
 
-test('the last group stays in place when collapsed and can then be panned to the top', () => {
+test('collapsing a group keeps it in place and updates the pan limit', () => {
   const canvas = canvasHost.querySelector('canvas')!;
   const groupY = firstRowY() + 2 * timeline.layout.channelHeight;
   canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: rowY('Bushes') - groupY }));
@@ -203,6 +207,6 @@ test('the last group stays in place when collapsed and can then be panned to the
   pointer(window, 'mousemove', 300, -1600, 1, 4);
   pointer(window, 'mouseup', 300, -1600, 1);
   vi.advanceTimersByTime(16);
-  expect(rowY('Bushes') - timeline.pan.y).toBe(firstRowY());
+  expect(lastRowY() - timeline.pan.y).toBe(firstRowY());
   expect(context.pan().y).toBe(timeline.pan.y);
 });

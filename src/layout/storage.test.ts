@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, test, vi } from 'vitest';
-import { defaultLayout, LayoutDocument } from './document';
+import { HOUSE_LAYOUT } from '../timeline/layout';
+import bundledLayout from './default.json';
+import { LayoutDocument } from './document';
 
 const stores = vi.hoisted(() => ({
   layouts: { getItem: vi.fn(), setItem: vi.fn() },
@@ -30,8 +32,12 @@ beforeEach(() => {
   stores.layouts.setItem.mockResolvedValue(undefined);
 });
 
-test('first use returns the default tree without writing it over anything', async () => {
-  expect(await loadLayout()).toEqual(defaultLayout());
+test('first use loads the bundled tree and visuals without writing to storage', async () => {
+  const layout = await loadLayout();
+  expect(layout).toEqual(bundledLayout);
+  expect(layout.tree).toEqual(HOUSE_LAYOUT);
+  expect(layout.tree).not.toBe(bundledLayout.tree);
+  expect(layout.visuals.trackObjects).not.toBe(bundledLayout.visuals.trackObjects);
   expect(stores.layouts.setItem).not.toHaveBeenCalled();
 });
 
