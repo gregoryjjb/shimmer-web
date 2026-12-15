@@ -19,7 +19,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-test('Ctrl switches the snapped keyframe during a grab without changing the free drag', () => {
+function setupTimeline() {
   let render: FrameRequestCallback;
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => (render = callback));
   vi.stubGlobal(
@@ -29,9 +29,8 @@ test('Ctrl switches the snapped keyframe during a grab without changing the free
       disconnect() {}
     },
   );
-  const drawImage = vi.fn();
   const ctx = new Proxy(
-    { drawImage },
+    { drawImage: vi.fn(), scale: vi.fn(), fillRect: vi.fn(), rect: vi.fn() },
     { get: (target, key) => Reflect.get(target, key) ?? vi.fn() },
   );
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
@@ -43,14 +42,42 @@ test('Ctrl switches the snapped keyframe during a grab without changing the free
   timeline.attach(host);
   timeline.resizeCanvas(1000, 600);
   const canvas = host.querySelector('canvas')!;
-  const pixelsPerSecond = Math.sqrt(8 * 1000);
+  let frame = 0;
+  return { timeline, canvas, ctx, draw: () => render(++frame) };
+}
+
+const pixelsPerSecond = Math.sqrt(8 * 1000);
+
+test.each([1, 1.5, 2])('scrubber and box selection use CSS pixels at %sx DPI', (dpi) => {
+  vi.stubGlobal('devicePixelRatio', dpi);
+  const { timeline, canvas, ctx, draw } = setupTimeline();
+  try {
+    canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: 50, clientY: 20 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 300, clientY: 20, buttons: 1 }));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    expect(timeline.currentTime).toBeCloseTo(300 / pixelsPerSecond);
+
+    canvas.dispatchEvent(new MouseEvent('mousedown', { clientX: 100, clientY: 200 }));
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 350, clientY: 290, buttons: 1 }));
+    draw();
+
+    expect(canvas.width).toBe(1000 * dpi);
+    expect(ctx.scale.mock.calls).toEqual([[dpi, dpi]]);
+    expect(ctx.fillRect).toHaveBeenLastCalledWith(expect.closeTo(300), 0, 1, 600);
+    expect(ctx.rect).toHaveBeenLastCalledWith(100, 200, 250, 90);
+  } finally {
+    timeline.destroy();
+  }
+});
+
+test('Ctrl switches the snapped keyframe during a grab without changing the free drag', () => {
+  const { timeline, canvas, ctx, draw } = setupTimeline();
   const move = (clientX: number, ctrlKey = false) =>
     window.dispatchEvent(new MouseEvent('mousemove', { clientX, ctrlKey }));
-  let frame = 0;
   const preview = () => {
-    drawImage.mockClear();
-    render(++frame);
-    return drawImage.mock.calls.map(
+    ctx.drawImage.mockClear();
+    draw();
+    return ctx.drawImage.mock.calls.map(
       ([, x]) => (x + timeline.layout.keyframeSize / 2) / pixelsPerSecond,
     );
   };

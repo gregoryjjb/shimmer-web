@@ -204,9 +204,10 @@ class Timeline {
   // Additional offset because of the current pan in seconds
   private panOffset: number = 0;
 
-  // Y-axis scroll offset in pixels
+  // Track scrolling is in CSS pixels, independent of zoom and display scale.
   private scrollY: number = 0;
   private panOffsetY: number = 0;
+  private maxScrollY = 0;
 
   private seeking = false;
 
@@ -233,12 +234,23 @@ class Timeline {
     return Math.max(this.basePosition + this.panOffset, 0);
   }
 
-  /**
-   * Current vertical scroll offset in pixels, clamped to >= 0
-   */
-  private get currentScrollY(): number {
-    return Math.max(this.scrollY + this.panOffsetY, 0);
+  private get trackViewportHeight() {
+    const { timelineHeight, waveformHeight } = this.config.layout;
+    return Math.max(0, this.canvasHeight - timelineHeight - waveformHeight);
   }
+
+  private get currentScrollY(): number {
+    return clamp(this.scrollY + this.panOffsetY, 0, this.maxScrollY);
+  }
+
+  private updateScrollBounds = () => {
+    const previous = this.currentScrollY;
+    const rows = this.data.visibleRows;
+    // Allow the last row to scroll all the way up to the waveform.
+    this.maxScrollY = rows[rows.length - 1]?.startY ?? 0;
+    this.scrollY = Math.min(this.scrollY, this.maxScrollY);
+    if (this.currentScrollY !== previous) this.requestPanEmit();
+  };
 
   /**
    * Converts a screen-space Y pixel to content-space Y (accounting for scroll)
@@ -285,6 +297,7 @@ class Timeline {
     this.debugDisplay = document.createElement('pre');
     this.debugDisplay.innerText = 'Foo\nBar';
     this.debugDisplay.style.position = 'absolute';
+    this.debugDisplay.style.pointerEvents = 'none';
     this.debugDisplay.style.bottom = '0';
     this.debugDisplay.style.left = '0';
     this.debugDisplay.style.margin = '0';
@@ -319,7 +332,9 @@ class Timeline {
     // }
 
     this.data = new TimelineData(this.emitter);
+    this.updateScrollBounds();
     const layoutViewChanged = () => {
+      this.updateScrollBounds();
       this.boxSelection = undefined;
       this.cancelGrab();
       this.cancelScale();
@@ -327,6 +342,7 @@ class Timeline {
     };
     this.on('collapsedGroupsChanged', layoutViewChanged);
     this.on('layoutChanged', layoutViewChanged);
+    this.on('dataChanged', this.updateScrollBounds);
 
     this.audio = new TimelineAudio(this.emitter);
     this.audio.on('loading', (loading: boolean) => {
@@ -398,6 +414,7 @@ class Timeline {
     }
 
     window.removeEventListener('mousemove', this.handleMouseMove);
+    window.removeEventListener('mouseup', this.handleMouseUp);
     window.removeEventListener('keydown', this.handleKeyDown);
     window.removeEventListener('keyup', this.handleGrabModifier);
 
@@ -526,10 +543,6 @@ class Timeline {
     return channelsStartAt + channel * layout.channelHeight;
   };
 
-  private get channelCount() {
-    return this.data.visibleRows.length;
-  }
-
   private getLocalCoordinates = (event: MouseEvent | WheelEvent): { x: number; y: number } => {
     const rect = this.canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
@@ -543,14 +556,10 @@ class Timeline {
     const { layout, colors } = this.config;
     const theme = colors.dark;
 
-    // Compute needed height of canvas
-    const channelCount = this.channelCount;
-    const totalHeight =
-      layout.timelineHeight + layout.waveformHeight + channelCount * layout.channelHeight;
-
     const ctx = this.canvas.getContext('2d');
     if (!ctx) return;
     ctx.reset();
+    // All drawing and pointer coordinates use CSS pixels from here on.
     ctx.scale(this.dpiScale, this.dpiScale);
     ctx.clearRect(0, 0, this.canvasWidth, this.canvasHeight);
 
@@ -627,6 +636,7 @@ class Timeline {
     const waveformWidth = this.canvasWidth;
     const waveformHeight = layout.waveformHeight;
 
+    ctx.save();
     ctx.translate(0, waveformY);
 
     const peaks = this.audio.getPeaks(
@@ -673,8 +683,7 @@ class Timeline {
       ctx.stroke();
     }
 
-    ctx.resetTransform();
-    ctx.scale(this.dpiScale, this.dpiScale);
+    ctx.restore();
 
     performance.mark('draw-waveform-end');
 
@@ -682,12 +691,11 @@ class Timeline {
 
     const channelsY = waveformY + layout.waveformHeight;
     const channelsWidth = this.canvasWidth;
-    const channelsHeight = channelCount * layout.channelHeight;
 
     // Clip so scrolled channels don't draw over the waveform/timeline
     ctx.save();
     ctx.beginPath();
-    ctx.rect(0, channelsY, this.canvasWidth, this.canvasHeight - channelsY);
+    ctx.rect(0, channelsY, this.canvasWidth, this.trackViewportHeight);
     ctx.clip();
 
     ctx.translate(0, this.contentToScreenY(0));
@@ -901,12 +909,8 @@ class Timeline {
     }
     performance.mark('keyframes-end');
 
-    ctx.resetTransform();
-    ctx.scale(this.dpiScale, this.dpiScale);
-
-    // Restore clipping state (end channels clip region)
+    // Restore the original DPI-scaled viewport for the scrubber and selection.
     ctx.restore();
-    ctx.scale(this.dpiScale, this.dpiScale);
 
     //// Marker
     const scrubberPos = (scrubberTime - this.position) * this.pxPerSecond;
@@ -1287,7 +1291,7 @@ DPI scale: ${this.dpiScale}`;
 
     if (mouse.middleButtonHeld(e)) {
       this.updatePan(x, y);
-    } else if (this.panOffset) {
+    } else if (this.panOffset || this.panOffsetY) {
       this.applyPan();
     }
 
@@ -1344,33 +1348,27 @@ DPI scale: ${this.dpiScale}`;
     this.requestDraw();
   };
 
-  private handleWheel = (e: WheelEvent) => {
+  handleWheel = (e: WheelEvent) => {
     e.preventDefault();
 
-    // Very hacky way to detect touchpad: if the delta is "small" it's probably
-    // not a wheel (wheel seems to give values of around 100?)
-    const isTouchpad = true; // Math.max(Math.abs(e.deltaX), Math.abs(e.deltaY)) < 50;
+    const page = e.deltaMode === WheelEvent.DOM_DELTA_PAGE;
+    const unit = e.deltaMode === WheelEvent.DOM_DELTA_LINE ? this.config.layout.channelHeight : 1;
+    const dx = e.deltaX * (page ? this.canvasWidth : unit);
+    const dy = e.deltaY * (page ? this.trackViewportHeight : unit);
 
-    // On touchpad, ctrlKey is set by the browser when doing a pinch-to-zoom. On
-    // mouse, we zoom by default (no ctrlKey), unless the shift key is held.
-    const zooming = isTouchpad ? e.ctrlKey : !e.shiftKey;
-
-    if (zooming) {
-      const { x, y: _ } = this.getLocalCoordinates(e);
+    // Browsers report trackpad pinch zoom as Ctrl+wheel.
+    if (e.ctrlKey) {
+      const x = Math.max(0, this.getLocalCoordinates(e).x);
       const anchorTime = this.absolutePxToTime(x);
 
       const zoomPerDelta = 0.0005;
-      this.zoom = clamp(this.zoom - e.deltaY * zoomPerDelta, 0, 1);
+      this.zoom = clamp(this.zoom - dy * zoomPerDelta, 0, 1);
 
       const newTime = this.absolutePxToTime(x);
       this.basePosition = Math.max(this.basePosition + anchorTime - newTime, 0);
     } else {
-      // If not zooming, then scroll-pan
-      const delta = isTouchpad ? e.deltaX : e.deltaY;
-      const pxPerDelta = 1;
-      const offset = (delta * pxPerDelta) / this.pxPerSecond;
-
-      this.basePosition = Math.max(this.basePosition + offset, 0);
+      this.basePosition = Math.max(this.basePosition + this.pxToDuration(dx), 0);
+      this.scrollY = clamp(this.scrollY + dy, 0, this.maxScrollY);
     }
 
     this.requestPanEmit();

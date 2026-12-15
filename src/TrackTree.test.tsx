@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { createSignal } from 'solid-js';
 import { render } from 'solid-js/web';
-import TrackTree from './TrackTree';
+import Sidebar from './Sidebar';
 import Timeline from './timeline/timeline';
 
 vi.mock('./TimelineContext', () => ({ useTimeline: () => context }));
@@ -10,6 +10,9 @@ vi.mock('./timeline/timeline-audio', () => ({
   default: class {
     currentTime = 0;
     on() {}
+    isPlaying() {
+      return false;
+    }
     destroy() {}
   },
 }));
@@ -29,7 +32,12 @@ let host: HTMLDivElement;
 let canvasHost: HTMLDivElement;
 let dispose: () => void;
 const button = (label: string) => host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)!;
-const rowY = (id: string) => 140 + timeline.visibleRows.find((row) => row.id === id)!.startY + 15;
+const firstRowY = () => {
+  const { timelineHeight, waveformHeight, channelHeight } = timeline.layout;
+  return timelineHeight + waveformHeight + channelHeight / 2;
+};
+const rowY = (id: string) =>
+  firstRowY() + timeline.visibleRows.find((row) => row.id === id)!.startY;
 const pointer = (
   target: EventTarget,
   type: string,
@@ -43,10 +51,8 @@ const pointer = (
   );
 
 beforeEach(() => {
-  vi.stubGlobal(
-    'requestAnimationFrame',
-    vi.fn(() => 1),
-  );
+  vi.useFakeTimers({ toFake: ['requestAnimationFrame', 'cancelAnimationFrame'] });
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
   vi.stubGlobal(
     'ResizeObserver',
     class {
@@ -70,7 +76,7 @@ beforeEach(() => {
     },
   });
   context = makeContext(timeline);
-  dispose = render(() => <TrackTree />, host);
+  dispose = render(() => <Sidebar />, host);
 });
 
 afterEach(() => {
@@ -78,6 +84,8 @@ afterEach(() => {
   timeline.destroy();
   host.remove();
   canvasHost.remove();
+  vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -120,14 +128,81 @@ test('box selection uses visible row coordinates and skips locked tracks', () =>
   expect(timeline.projectData.tracks['Roof 1'].keyframes[0].selected).toBe(true);
 });
 
-test('collapsing clamps vertical scroll and synchronizes the sidebar', () => {
+test('trackpad scrolling keeps the sidebar, timeline and keyframe hit testing aligned', () => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  timeline.resizeCanvas(1000, 600);
   const canvas = canvasHost.querySelector('canvas')!;
+  const wheel = new WheelEvent('wheel', { deltaX: 25, deltaY: 60.5, cancelable: true });
+  canvas.dispatchEvent(wheel);
+  vi.advanceTimersByTime(16);
+  expect(wheel.defaultPrevented).toBe(true);
+  expect(timeline.pan.y).toBe(60.5);
+  expect(timeline.pan.x).toBeCloseTo(25 / Math.sqrt(8 * 1000));
+  expect(context.pan()).toEqual(timeline.pan);
+
+  host.querySelector('aside')!.dispatchEvent(new WheelEvent('wheel', { deltaY: 29.5 }));
+  vi.advanceTimersByTime(16);
+  expect(context.pan().y).toBe(90);
+  const y = rowY('Roof 1') - 90;
+  pointer(canvas, 'mousedown', 40, y - 10);
+  expect(timeline.projectData.tracks['Roof 1'].keyframes[0].selected).toBeUndefined();
+  pointer(window, 'mousemove', 85, y + 10, 0, 1);
+  pointer(window, 'mouseup', 85, y + 10);
+  expect(timeline.projectData.tracks['Roof 1'].keyframes[0].selected).toBe(true);
+});
+
+test('wheel scrolling can bring the last track to the top at any viewport height', () => {
+  const canvas = canvasHost.querySelector('canvas')!;
+  const wheel = (init: WheelEventInit) => canvas.dispatchEvent(new WheelEvent('wheel', init));
+  const { timelineHeight, waveformHeight, channelHeight } = timeline.layout;
+  const header = timelineHeight + waveformHeight;
+  const fullHeight = header + timeline.visibleRows.length * channelHeight;
+  wheel({ deltaY: 1, deltaMode: WheelEvent.DOM_DELTA_PAGE });
+  expect(timeline.pan.y).toBe(600 - header);
+  wheel({ deltaY: 5000 });
+  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY());
+  timeline.resizeCanvas(1000, fullHeight + 50);
+  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY());
+  wheel({ deltaY: -1, deltaMode: WheelEvent.DOM_DELTA_LINE });
+  expect(rowY('Bush 4') - timeline.pan.y).toBe(firstRowY() + channelHeight);
+  wheel({ deltaY: -5000 });
+  expect(timeline.pan.y).toBe(0);
+  wheel({ deltaY: 5000 });
+  vi.advanceTimersByTime(16);
+  expect(rowY('Bush 4') - context.pan().y).toBe(firstRowY());
+});
+
+test('pinch zoom keeps the time under the pointer and the vertical scroll position', () => {
+  const canvas = canvasHost.querySelector('canvas')!;
+  const seek = () => {
+    pointer(canvas, 'mousedown', 300, 20);
+    pointer(window, 'mouseup', 300, 20);
+    return timeline.currentTime;
+  };
+  canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: 60 }));
+  const anchor = seek();
+  canvas.dispatchEvent(new WheelEvent('wheel', { clientX: 300, deltaY: -100, ctrlKey: true }));
+  expect(timeline.pan.x).toBeGreaterThan(0);
+  expect(timeline.pan.y).toBe(60);
+  expect(seek()).toBeCloseTo(anchor);
+});
+
+test('the last group stays in place when collapsed and can then be panned to the top', () => {
+  const canvas = canvasHost.querySelector('canvas')!;
+  const groupY = firstRowY() + 2 * timeline.layout.channelHeight;
+  canvas.dispatchEvent(new WheelEvent('wheel', { deltaY: rowY('Bushes') - groupY }));
+  vi.advanceTimersByTime(16);
+  expect(rowY('Bushes') - context.pan().y).toBe(groupY);
+
+  button('Collapse group Bushes').click();
+  vi.advanceTimersByTime(16);
+  expect(rowY('Bushes') - timeline.pan.y).toBe(groupY);
+  expect(context.pan().y).toBe(timeline.pan.y);
+
   pointer(canvas, 'mousedown', 300, 400, 1);
   pointer(window, 'mousemove', 300, -1600, 1, 4);
   pointer(window, 'mouseup', 300, -1600, 1);
-  expect(timeline.pan.y).toBeGreaterThan(0);
-  timeline.setGroupCollapsed('Root', true);
-  expect(timeline.pan.y).toBe(0);
-  expect(context.pan().y).toBe(0);
-  expect(timeline.visibleRows.map((row) => row.id)).toEqual(['Root']);
+  vi.advanceTimersByTime(16);
+  expect(rowY('Bushes') - timeline.pan.y).toBe(firstRowY());
+  expect(context.pan().y).toBe(timeline.pan.y);
 });
